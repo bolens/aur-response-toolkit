@@ -5,7 +5,9 @@ load("@rules_rust//rust:defs.bzl", "rust_library")
 # is safe to call with any arguments.
 rust_library(
     name = "aur_response_foreign",
-    srcs = ["foreign/system.rs"],
+    srcs = glob(["foreign/*.rs"]),
+    crate_features = ["rattle"],
+    crate_root = "foreign/system.rs",
     edition = "2021",
 )
 

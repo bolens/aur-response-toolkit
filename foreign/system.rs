@@ -5,6 +5,9 @@
 //! arguments, which is all that the proof of the rest assumes of it. A result
 //! below zero is an `errno`, negated.
 
+#[cfg(feature = "rattle")]
+mod cpu;
+
 use std::ffi::OsStr;
 use std::io;
 use std::os::fd::{BorrowedFd, OwnedFd};

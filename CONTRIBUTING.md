@@ -43,9 +43,14 @@ time zone, which Rattle can't do. rustc compiles it, and the proof assumes that
 its functions are safe to call. `bazel-bin/response.verdict.axioms` lists them.
 Unit tests that need `tempfile` run only under Cargo.
 
-Rattle is an unaudited research preview, and its authors advise against using it
-in production or to verify malicious code. Releases are still built with Cargo,
-and CI doesn't run Rattle.
+The `linux-x86_64` release archive has Rattle's build, as one static file. It
+needs a CPU with AVX2 (Intel Haswell, AMD Zen or newer) and says so on an older
+one, where a build with Cargo works. The Arch package compiles the source with
+Cargo. CI builds and tests both. It takes Rattle from an image, which
+[bolens/crossroam](https://github.com/bolens/crossroam/tree/main/tools/rattle)
+describes, because Rattle has no releases. Rattle is an unaudited research
+preview, and its authors advise against using it in production or to verify
+malicious code.
 
 ## Release checklist
 

@@ -10,10 +10,11 @@ mkdir -p .woodpecker-out
 mkdir .woodpecker-out/release
 VERSION="${CI_COMMIT_TAG#v}"
 [[ "$(cat VERSION)" = "$VERSION" ]]
-cargo build --release --locked
+# In the image that has Rattle, which proves the program as it compiles it.
+bazel test --override_module=rattle="$RATTLE" //:response //:aur_response_test
 bundle="aur-response-toolkit-${VERSION}-linux-x86_64"
 mkdir ".woodpecker-out/$bundle"
-install -m755 target/release/aur-response ".woodpecker-out/$bundle/aur-response"
+install -m755 bazel-bin/response ".woodpecker-out/$bundle/aur-response"
 install -m644 README.md config.toml.example LICENSE THIRD_PARTY_LICENSES.txt THIRD_PARTY_NOTICES.md ".woodpecker-out/$bundle/"
 cp -R data ".woodpecker-out/$bundle/data"
 tar -C .woodpecker-out -czf ".woodpecker-out/release/$bundle.tar.gz" "$bundle"

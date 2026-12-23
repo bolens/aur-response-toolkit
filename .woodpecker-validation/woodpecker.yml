@@ -18,6 +18,14 @@ when:
   - tag
   - cron
 steps:
+# Rattle's compiler, from bolens/crossroam's tools/rattle/. It has no releases.
+- name: rattle
+  when:
+    evaluate: CI_PIPELINE_EVENT != "pull_request_metadata"
+  image: ghcr.io/bolens/rattle:3237c14
+  commands:
+  - bazel test --override_module=rattle="$RATTLE" //:response //:aur_response_test
+  - install -D -m755 bazel-bin/response .woodpecker-out/rattle/aur-response
 - name: verify
   when:
     evaluate: CI_PIPELINE_EVENT != "pull_request_metadata"
@@ -33,6 +41,7 @@ steps:
   - cargo fmt --check
   - cargo clippy --all-targets --locked -- -D warnings
   - cargo test --locked
+  - AUR_RESPONSE_TEST_BINARY="$PWD/.woodpecker-out/rattle/aur-response" cargo test --locked --test native_cli
   - bash scripts/ci/test-update-release-packaging.sh
   - bash scripts/ci/test-build-site-release-metadata.sh
   - python3 -m unittest discover -s tests -p test_development_container.py
@@ -88,15 +97,9 @@ steps:
   - python3 -m unittest discover -s scripts/ci -p test_public_release_metadata.py
   - bash scripts/ci/woodpecker-build-site.sh
 - name: release-build
-  image: rust:1-bookworm@sha256:c9155318d07341301a78b45ecdd81af2e43b8b297d64e8fd4c5e80d7735607c3
-  environment:
-    CARGO_BUILD_JOBS: '2'
+  image: ghcr.io/bolens/rattle:3237c14
   when:
     event: tag
     evaluate: CI_FORGE_TYPE == "github" && CI_REPO == "bolens/aur-response-toolkit"
   commands:
-  - |-
-    export DEBIAN_FRONTEND=noninteractive
-    apt-get update
-    apt-get install -y --no-install-recommends python3 curl git make
   - bash scripts/ci/woodpecker-build-release.sh
