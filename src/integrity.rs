@@ -77,7 +77,8 @@ pub fn validate_list(manifest: &Manifest, campaign: Campaign, path: &Path) -> Re
     Ok(())
 }
 
-#[cfg(test)]
+// These need `tempfile`, which Rattle can't compile.
+#[cfg(all(test, not(feature = "rattle")))]
 mod tests {
     use super::*;
     use std::fs;

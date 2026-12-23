@@ -639,7 +639,8 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {
     }
 }
 
-#[cfg(test)]
+// These need `tempfile`, which Rattle can't compile.
+#[cfg(all(test, not(feature = "rattle")))]
 mod atomic_write_tests {
     use super::atomic_write;
     use std::fs;

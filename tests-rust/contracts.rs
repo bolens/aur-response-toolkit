@@ -326,3 +326,10 @@ fn prune_days_rejects_overflow_for_both_argument_forms() {
         );
     }
 }
+
+#[test]
+fn every_build_has_the_same_version() {
+    assert_eq!(include_str!("../VERSION").trim(), VERSION);
+    let bazel = include_str!("../BUILD.bazel");
+    assert!(bazel.contains(&format!("\"CARGO_PKG_VERSION\": \"{VERSION}\"")));
+}

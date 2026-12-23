@@ -1,37 +1,20 @@
 //! Local time and calendar dates.
 
+use super::foreign;
 use std::env;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Overrides the current time with seconds since 1970, for repeatable tests.
 const TEST_NOW: &str = "AUR_TEST_NOW";
 
-/// C's `struct tm`, as glibc and musl lay it out on Linux.
-#[derive(Clone, Debug)]
-#[repr(C)]
-struct BrokenDown {
-    second: i32,
-    minute: i32,
-    hour: i32,
-    day: i32,
-    month: i32,
-    year: i32,
-    week_day: i32,
-    year_day: i32,
-    daylight: i32,
-    offset: i64,
-    zone: usize,
-}
-
-unsafe extern "C" {
-    fn localtime_r(time: &i64, result: &mut BrokenDown) -> usize;
-}
-
 /// One moment. A run reads the clock once, so all that it writes agrees.
 #[derive(Clone, Debug)]
 pub struct LocalTime {
     seconds: i64,
-    parts: BrokenDown,
+    /// The year, month, day, hour, minute and second.
+    parts: [i64; 6],
+    /// How far local time is ahead of UTC, in seconds.
+    offset: i64,
 }
 
 impl LocalTime {
@@ -48,25 +31,14 @@ impl LocalTime {
     }
 
     pub fn at(seconds: i64) -> Self {
-        let mut parts = BrokenDown {
-            second: 0,
-            minute: 0,
-            hour: 0,
-            day: 1,
-            month: 0,
-            year: 70,
-            week_day: 4,
-            year_day: 0,
-            daylight: 0,
-            offset: 0,
-            zone: 0,
-        };
-        // SAFETY: both pointers come from live references of the C types, and
-        // a failed call leaves `parts` as the epoch.
-        unsafe {
-            localtime_r(&seconds, &mut parts);
+        let mut local = [0; 7];
+        foreign::local_time(seconds, &mut local);
+        let [year, month, day, hour, minute, second, offset] = local;
+        Self {
+            seconds,
+            parts: [year, month, day, hour, minute, second],
+            offset,
         }
-        Self { seconds, parts }
     }
 
     /// Seconds since 1970 in UTC.
@@ -75,19 +47,13 @@ impl LocalTime {
     }
 
     fn date(&self, separator: &str) -> String {
-        format!(
-            "{:04}{separator}{:02}{separator}{:02}",
-            i64::from(self.parts.year) + 1900,
-            self.parts.month + 1,
-            self.parts.day
-        )
+        let [year, month, day, ..] = self.parts;
+        format!("{year:04}{separator}{month:02}{separator}{day:02}")
     }
 
     fn time(&self, separator: &str) -> String {
-        format!(
-            "{:02}{separator}{:02}{separator}{:02}",
-            self.parts.hour, self.parts.minute, self.parts.second
-        )
+        let [.., hour, minute, second] = self.parts;
+        format!("{hour:02}{separator}{minute:02}{separator}{second:02}")
     }
 
     /// `20261222-172530`, for file names.
@@ -102,8 +68,8 @@ impl LocalTime {
 
     /// `2026-12-22T17:25:30-0700`
     pub fn iso(&self) -> String {
-        let sign = if self.parts.offset < 0 { '-' } else { '+' };
-        let minutes = self.parts.offset.abs() / 60;
+        let sign = if self.offset < 0 { '-' } else { '+' };
+        let minutes = self.offset.abs() / 60;
         format!(
             "{}T{}{sign}{:02}{:02}",
             self.date("-"),

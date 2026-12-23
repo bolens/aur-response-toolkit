@@ -318,7 +318,8 @@ pub fn cache_iocs(home: &Path, quick: bool) -> ScanResult {
     result
 }
 
-#[cfg(test)]
+// These need `tempfile`, which Rattle can't compile.
+#[cfg(all(test, not(feature = "rattle")))]
 mod tests {
     use super::*;
 

@@ -1838,7 +1838,8 @@ impl Engine {
     }
 }
 
-#[cfg(test)]
+// These need `tempfile`, which Rattle can't compile.
+#[cfg(all(test, not(feature = "rattle")))]
 mod tests {
     use super::{
         default_root, is_package_script, validator_loader_evidence, xsnow_hook_evidence, Engine,

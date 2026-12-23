@@ -80,7 +80,8 @@ pub fn sha256(path: &Path, limit: u64) -> io::Result<Bounded<String>> {
     Ok(Bounded::Value(digest.finish()))
 }
 
-#[cfg(test)]
+// These need `tempfile`, which Rattle can't compile.
+#[cfg(all(test, not(feature = "rattle")))]
 mod tests {
     use super::*;
     use std::fs;

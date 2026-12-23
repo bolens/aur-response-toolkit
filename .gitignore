@@ -18,6 +18,9 @@ data/lists/*.previous.txt
 
 # Rust build output
 /target/
+/bazel-*
+/MODULE.bazel.lock
+/user.bazelrc
 
 # Local tooling and runtime artifacts
 __pycache__/

@@ -20,9 +20,36 @@ cargo test --locked
 CI runs the same checks on Ubuntu and executes the test suite in an Arch Linux
 container.
 
+## Building with Rattle
+
+[Rattle](https://github.com/anthropics/rattle) compiles the same source and
+proves it memory-safe. This needs x86-64 Linux with AVX2, Bazelisk installed as
+`bazel`, and a Rattle checkout whose `./bootstrap.sh` has finished, which takes
+hours. Put its folder in `user.bazelrc`, which Git ignores:
+
+```text
+common --override_module=rattle=/path/to/rattle/rattle
+```
+
+```console
+bazel test //:response //:aur_response_test
+AUR_RESPONSE_TEST_BINARY=$PWD/bazel-bin/response cargo test --locked --test native_cli
+```
+
+The first command fails unless every function in `src/` is proved free of
+undefined behavior. It doesn't prove that a scan's result is right, and a panic
+can still end the program. `foreign/system.rs` starts processes and reads the
+time zone, which Rattle can't do. rustc compiles it, and the proof assumes that
+its functions are safe to call. `bazel-bin/response.verdict.axioms` lists them.
+Unit tests that need `tempfile` run only under Cargo.
+
+Rattle is an unaudited research preview, and its authors advise against using it
+in production or to verify malicious code. Releases are still built with Cargo,
+and CI doesn't run Rattle.
+
 ## Release checklist
 
-1. Align `VERSION`, `Cargo.toml`, `Cargo.lock`, `PKGBUILD`, `.SRCINFO`, and the
+1. Align `VERSION`, `BUILD.bazel`, `Cargo.toml`, `Cargo.lock`, `PKGBUILD`, `.SRCINFO`, and the
    changelog release heading in the release PR. Set the release source checksum
    to `SKIP` in both packaging files. Never carry the previous tag's checksum
    into a new version.
