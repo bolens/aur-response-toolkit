@@ -636,10 +636,10 @@ fn process_reports_output_status_and_failure() {
 
 #[test]
 fn process_child_does_not_ignore_broken_pipes() {
-    let result = process::output("sh", &["-c", "grep SigIgn /proc/self/status"]).unwrap();
-    let text = String::from_utf8(result.stdout).unwrap();
-    let ignored = u64::from_str_radix(text.split_whitespace().last().unwrap(), 16).unwrap();
-    assert_eq!(ignored & (1 << 12), 0);
+    // A shell that started with the signal ignored would live to print this.
+    let result = process::output("sh", &["-c", "kill -PIPE $$; echo ignored"]).unwrap();
+    assert_eq!(result.status.code(), None);
+    assert!(result.stdout.is_empty());
 }
 
 #[test]
@@ -655,9 +655,12 @@ fn dropping_an_output_reader_ends_and_reaps_its_process() {
         }
         number.push(char::from(byte[0]));
     }
-    let entry = std::path::Path::new("/proc").join(&number);
-    assert!(entry.exists());
-    // `yes` never ends by itself, and an unreaped process would keep its entry.
+    let exists = || {
+        let check = ["-c", "kill -0 \"$1\" 2>/dev/null", "sh", &number];
+        process::output("sh", &check).unwrap().status.success()
+    };
+    assert!(exists());
+    // `yes` never ends by itself, and an unreaped process still takes signals.
     drop(reader);
-    assert!(!entry.exists());
+    assert!(!exists());
 }
