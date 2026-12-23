@@ -8,6 +8,7 @@ pub mod ioc;
 pub mod lists;
 pub mod model;
 pub mod report;
+pub mod support;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const EXIT_CLEAN: i32 = 0;

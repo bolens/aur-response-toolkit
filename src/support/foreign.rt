@@ -1,0 +1,15 @@
+//! What `foreign/system.rs` has. No contract is needed, so all that a proof
+//! assumes is that each function is safe at any arguments.
+
+#![dialect(Rust)]
+
+#[rust_path = "aur_response_foreign"]
+extern "Rust" {
+    pub type Process: Drop;
+
+    pub fn local_time(seconds: i64, parts: &mut [i64]);
+    pub fn start_process(arguments: &[u8]) -> Process;
+    pub fn start_process_into(arguments: &[u8], output: i32) -> Process;
+    pub fn start_result(process: &Process) -> i32;
+    pub fn wait_process(process: &mut Process) -> i32;
+}

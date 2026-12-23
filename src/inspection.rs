@@ -1,4 +1,4 @@
-use sha2::{Digest, Sha256};
+use crate::support::sha256::Sha256;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
 use std::path::Path;
@@ -53,7 +53,7 @@ pub fn read_text(path: &Path) -> io::Result<Bounded<String>> {
     match read(path, MAX_TEXT_BYTES)? {
         Bounded::Value(bytes) => String::from_utf8(bytes)
             .map(Bounded::Value)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string())),
         Bounded::Oversize => Ok(Bounded::Oversize),
     }
 }
@@ -77,10 +77,11 @@ pub fn sha256(path: &Path, limit: u64) -> io::Result<Bounded<String>> {
         }
         digest.update(&buffer[..read]);
     }
-    Ok(Bounded::Value(format!("{:x}", digest.finalize())))
+    Ok(Bounded::Value(digest.finish()))
 }
 
-#[cfg(test)]
+// These need `tempfile`, which Rattle can't compile.
+#[cfg(all(test, not(feature = "rattle")))]
 mod tests {
     use super::*;
     use std::fs;
@@ -117,48 +118,40 @@ mod tests {
     }
     #[cfg(target_os = "linux")]
     #[test]
-    fn rejects_fifo_without_waiting_for_a_writer() {
-        use std::process::{Command, Stdio};
-        use std::time::{Duration, Instant};
-        const CHILD_PATH: &str = "AUR_INSPECTION_FIFO_FIXTURE";
-        if let Some(path) = std::env::var_os(CHILD_PATH) {
-            let path = Path::new(&path);
-            assert!(read(path, MAX_TEXT_BYTES).is_err());
-            assert!(sha256(path, MAX_ARTIFACT_BYTES).is_err());
-            return;
-        }
+    fn rejects_fifo_that_has_a_writer() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("evidence.fifo");
-        assert!(Command::new("mkfifo")
+        assert!(std::process::Command::new("mkfifo")
             .arg(&path)
             .status()
             .unwrap()
             .success());
-        let mut child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "inspection::tests::rejects_fifo_without_waiting_for_a_writer",
-            ])
-            .env(CHILD_PATH, &path)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
+        // With this end open, no way of opening the FIFO can block the test.
+        let _writer = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                assert!(
-                    status.success(),
-                    "FIFO inspection did not reject the special file"
-                );
-                break;
-            }
-            if Instant::now() >= deadline {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                panic!("inspection blocked waiting for a FIFO writer");
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        assert!(read(&path, MAX_TEXT_BYTES).is_err());
+        assert!(sha256(&path, MAX_ARTIFACT_BYTES).is_err());
+    }
+
+    /// Opening a FIFO that has no writer waits only without this flag.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn opens_evidence_without_blocking() {
+        use std::os::fd::AsRawFd;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample");
+        fs::write(&path, b"x").unwrap();
+        let file = open_readonly(&path).unwrap();
+        let info = fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd())).unwrap();
+        let flags = info
+            .lines()
+            .find_map(|line| line.strip_prefix("flags:"))
+            .unwrap();
+        let flags = i32::from_str_radix(flags.trim(), 8).unwrap();
+        assert_ne!(flags & O_NONBLOCK, 0);
     }
 }

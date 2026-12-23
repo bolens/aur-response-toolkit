@@ -1,0 +1,47 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+# The only code that isn't proved. The proof assumes that each of its functions
+# is safe to call with any arguments.
+rust_library(
+    name = "aur_response_foreign",
+    srcs = glob(["foreign/*.rs"]),
+    crate_features = ["rattle"],
+    crate_root = "foreign/system.rs",
+    edition = "2021",
+)
+
+rattle_library(
+    name = "aur_response",
+    srcs = glob(
+        ["src/**"],
+        exclude = ["src/main.rs"],
+    ),
+    const_eval = True,
+    crate_edition = "2021",
+    crate_env = {"CARGO_PKG_VERSION": "2.2.0"},
+    crate_features = ["rattle"],
+    rust_deps = [":aur_response_foreign"],
+    deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "aur_response_test",
+    axioms = ["aur_response"],
+    crate = ":aur_response",
+    rust_deps = [],
+)
+
+rattle_binary(
+    name = "response",
+    srcs = ["src/main.rs"],
+    axioms = ["aur_response"],
+    crate_edition = "2021",
+    o3 = True,
+    root = "src/main.rs",
+    rust_deps = [],
+    deps = [
+        ":aur_response",
+        "@rattle//library/std",
+    ],
+)

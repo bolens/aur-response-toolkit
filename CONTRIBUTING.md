@@ -20,9 +20,41 @@ cargo test --locked
 CI runs the same checks on Ubuntu and executes the test suite in an Arch Linux
 container.
 
+## Building with Rattle
+
+[Rattle](https://github.com/anthropics/rattle) compiles the same source and
+proves it memory-safe. This needs x86-64 Linux with AVX2, Bazelisk installed as
+`bazel`, and a Rattle checkout whose `./bootstrap.sh` has finished, which takes
+hours. Put its folder in `user.bazelrc`, which Git ignores:
+
+```text
+common --override_module=rattle=/path/to/rattle/rattle
+```
+
+```console
+bazel test //:response //:aur_response_test
+AUR_RESPONSE_TEST_BINARY=$PWD/bazel-bin/response cargo test --locked --test native_cli
+```
+
+The first command fails unless every function in `src/` is proved free of
+undefined behavior. It doesn't prove that a scan's result is right, and a panic
+can still end the program. `foreign/system.rs` starts processes and reads the
+time zone, which Rattle can't do. rustc compiles it, and the proof assumes that
+its functions are safe to call. `bazel-bin/response.verdict.axioms` lists them.
+Unit tests that need `tempfile` run only under Cargo.
+
+The `linux-x86_64` release archive has Rattle's build, as one static file. It
+needs a CPU with AVX2 (Intel Haswell, AMD Zen or newer) and says so on an older
+one, where a build with Cargo works. The Arch package compiles the source with
+Cargo. CI builds and tests both. It takes Rattle from an image, which
+[bolens/crossroam](https://github.com/bolens/crossroam/tree/main/tools/rattle)
+describes, because Rattle has no releases. Rattle is an unaudited research
+preview, and its authors advise against using it in production or to verify
+malicious code.
+
 ## Release checklist
 
-1. Align `VERSION`, `Cargo.toml`, `Cargo.lock`, `PKGBUILD`, `.SRCINFO`, and the
+1. Align `VERSION`, `BUILD.bazel`, `Cargo.toml`, `Cargo.lock`, `PKGBUILD`, `.SRCINFO`, and the
    changelog release heading in the release PR. Set the release source checksum
    to `SKIP` in both packaging files. Never carry the previous tag's checksum
    into a new version.
@@ -80,9 +112,17 @@ administrator merge.
 - `src/ioc.rs` owns runtime, persistence, and cache IOC adapters.
 - `src/engine.rs` owns scans, audit, recovery, and exit policy.
 - `src/report.rs` owns stable JSON/report output.
+- `src/support/` owns what third-party crates used to provide: regular
+  expressions, JSON, TOML, SHA-256, gzip, directory walks, local time, and child
+  processes. The program has no runtime dependencies. `tests-rust/support.rs`
+  compares each module with the crate it replaced, which stays a development
+  dependency. Unsupported regular expression syntax is an error.
 
 Keep external commands behind narrow adapters and use environment-injected
-fixtures in tests. Destructive recovery behavior requires an explicit apply or
+fixtures in tests. Tests must not depend on elapsed time, thread scheduling, or
+the host: CLI tests start from a cleared environment, `AUR_TEST_NOW` fixes the
+clock, and `tests/fixtures/bin` stands in for commands that list processes. Count
+work or inspect state instead of racing a deadline. Destructive recovery behavior requires an explicit apply or
 force flag. Add dry-run coverage for every destructive recovery path.
 
 ## Adding a campaign

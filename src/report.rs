@@ -2,52 +2,22 @@ use crate::config::atomic_write;
 use crate::inspection::{self, Bounded};
 use crate::integrity;
 use crate::ioc;
-use crate::model::{Campaign, Counters, ScanState};
+use crate::model::{Campaign, ScanState};
+use crate::support::clock::LocalTime;
+use crate::support::json::Json;
 use crate::VERSION;
-use chrono::Local;
-use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-#[derive(Serialize)]
-pub struct Summary<'a> {
-    timestamp: String,
-    version: &'static str,
-    host: String,
-    exit_code: i32,
-    severity: &'static str,
-    ioc_registry_version: &'static str,
-    ioc_registry_sha256: String,
-    coverage_complete: bool,
-    #[serde(flatten)]
-    counters: &'a Counters,
-    report_file: String,
-    list_sha256: Option<String>,
-    chaos_rat_list_sha256: Option<String>,
-    shai_hulud_list_sha256: Option<String>,
-    openconnect_sso_list_sha256: Option<String>,
-    openconnect_sso_list_source: &'static str,
-    openconnect_sso_list_retrieved: &'static str,
-    browsh_linux_utils_list_sha256: Option<String>,
-    xsnow_worm_list_sha256: Option<String>,
-    xeactor_list_sha256: Option<String>,
-    campaigns: Vec<CampaignMetadata>,
-    findings: BTreeMap<&'a str, Vec<&'a str>>,
-}
-
-#[derive(Serialize)]
-struct CampaignMetadata {
-    slug: &'static str,
-    source: &'static str,
-    retrieved: &'static str,
-    observed_start: &'static str,
-    observed_end: &'static str,
-    scan_start: &'static str,
-    scan_end: &'static str,
-    list_sha256: Option<String>,
-    expected_list_sha256: Option<String>,
+fn object(members: Vec<(&str, Json)>) -> Json {
+    Json::Object(
+        members
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect(),
+    )
 }
 
 pub fn severity(code: i32) -> &'static str {
@@ -84,7 +54,14 @@ pub fn write_summary(
         .iter()
         .find_map(|(_, path)| path.parent()?.parent())
         .and_then(|data| integrity::load(&data.join("integrity.toml")).ok());
-    write_summary_with_manifest(reports_dir, state, exit_code, lists, manifest.as_ref())
+    write_summary_with_manifest(
+        reports_dir,
+        state,
+        exit_code,
+        lists,
+        manifest.as_ref(),
+        &LocalTime::now(),
+    )
 }
 
 pub fn write_summary_with_manifest(
@@ -93,73 +70,89 @@ pub fn write_summary_with_manifest(
     exit_code: i32,
     lists: &[(Campaign, &Path)],
     manifest: Option<&integrity::Manifest>,
+    now: &LocalTime,
 ) -> io::Result<PathBuf> {
     fs::create_dir_all(reports_dir)?;
-    let findings = state
-        .findings
-        .iter()
-        .map(|(key, values)| (key.as_str(), values.iter().map(String::as_str).collect()))
-        .collect();
     let list_hash = |campaign| {
         lists
             .iter()
             .find(|(candidate, _)| *candidate == campaign)
             .and_then(|(_, path)| sha256(path))
     };
-    let campaigns = Campaign::ALL
-        .into_iter()
-        .map(|campaign| {
-            let provenance = campaign.provenance();
-            let (observed_start, observed_end) = campaign.observed_window();
-            let (scan_start, scan_end, _) = campaign.window();
-            CampaignMetadata {
-                slug: campaign.slug(),
-                source: provenance.source,
-                retrieved: provenance.retrieved,
-                observed_start,
-                observed_end,
-                scan_start,
-                scan_end,
-                list_sha256: list_hash(campaign),
-                expected_list_sha256: manifest
-                    .as_ref()
-                    .and_then(|manifest| manifest.lists.get(campaign.slug()).cloned()),
-            }
-        })
-        .collect();
-    let summary = Summary {
-        timestamp: Local::now().format("%Y-%m-%dT%H:%M:%S%z").to_string(),
-        version: VERSION,
-        host: hostname(),
-        exit_code,
-        severity: severity(exit_code),
-        ioc_registry_version: ioc::IOC_REGISTRY_VERSION,
-        ioc_registry_sha256: ioc::registry_sha256(),
-        coverage_complete: !state.insufficient
-            && state.counters.insufficient_data == 0
-            && state.counters.roots_unreadable == 0
-            && state.counters.files_skipped_oversize == 0
-            && state.counters.runtime_adapters_unavailable == 0,
-        counters: &state.counters,
-        report_file: state
-            .report_file
-            .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default(),
-        list_sha256: list_hash(Campaign::AtomicArch),
-        chaos_rat_list_sha256: list_hash(Campaign::ChaosRat),
-        shai_hulud_list_sha256: list_hash(Campaign::ShaiHulud),
-        openconnect_sso_list_sha256: list_hash(Campaign::OpenconnectSso),
-        openconnect_sso_list_source:
-            "gist-firstp1ck:3ea306410a8894d28806a1629c67e825+arch-aur-general",
-        openconnect_sso_list_retrieved: "2026-08-24",
-        browsh_linux_utils_list_sha256: list_hash(Campaign::BrowshLinuxUtils),
-        xsnow_worm_list_sha256: list_hash(Campaign::XsnowWorm),
-        xeactor_list_sha256: list_hash(Campaign::Xeactor),
-        campaigns,
-        findings,
-    };
-    let bytes = serde_json::to_vec_pretty(&summary)?;
+    let mut campaigns = Vec::new();
+    for campaign in Campaign::ALL {
+        let provenance = campaign.provenance();
+        let (observed_start, observed_end) = campaign.observed_window();
+        let (scan_start, scan_end, _) = campaign.window();
+        let expected = manifest.and_then(|manifest| manifest.lists.get(campaign.slug()).cloned());
+        campaigns.push(object(vec![
+            ("slug", Json::text(campaign.slug())),
+            ("source", Json::text(provenance.source)),
+            ("retrieved", Json::text(provenance.retrieved)),
+            ("observed_start", Json::text(observed_start)),
+            ("observed_end", Json::text(observed_end)),
+            ("scan_start", Json::text(scan_start)),
+            ("scan_end", Json::text(scan_end)),
+            ("list_sha256", Json::optional(list_hash(campaign))),
+            ("expected_list_sha256", Json::optional(expected)),
+        ]));
+    }
+    let mut findings = Vec::new();
+    for (category, items) in &state.findings {
+        let items = items.iter().map(|item| Json::text(item)).collect();
+        findings.push((category.clone(), Json::List(items)));
+    }
+    let coverage_complete = !state.insufficient
+        && state.counters.insufficient_data == 0
+        && state.counters.roots_unreadable == 0
+        && state.counters.files_skipped_oversize == 0
+        && state.counters.runtime_adapters_unavailable == 0;
+    let report_file = state
+        .report_file
+        .as_ref()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let mut members = vec![
+        ("timestamp", Json::Text(now.iso())),
+        ("version", Json::text(VERSION)),
+        ("host", Json::Text(hostname())),
+        ("exit_code", Json::number(exit_code)),
+        ("severity", Json::text(severity(exit_code))),
+        (
+            "ioc_registry_version",
+            Json::text(ioc::IOC_REGISTRY_VERSION),
+        ),
+        ("ioc_registry_sha256", Json::Text(ioc::registry_sha256())),
+        ("coverage_complete", Json::Bool(coverage_complete)),
+    ];
+    for (name, value) in state.counters.entries() {
+        members.push((name, Json::number(value)));
+    }
+    let hash = |campaign| Json::optional(list_hash(campaign));
+    members.extend([
+        ("report_file", Json::Text(report_file)),
+        ("list_sha256", hash(Campaign::AtomicArch)),
+        ("chaos_rat_list_sha256", hash(Campaign::ChaosRat)),
+        ("shai_hulud_list_sha256", hash(Campaign::ShaiHulud)),
+        (
+            "openconnect_sso_list_sha256",
+            hash(Campaign::OpenconnectSso),
+        ),
+        (
+            "openconnect_sso_list_source",
+            Json::text("gist-firstp1ck:3ea306410a8894d28806a1629c67e825+arch-aur-general"),
+        ),
+        ("openconnect_sso_list_retrieved", Json::text("2026-08-24")),
+        (
+            "browsh_linux_utils_list_sha256",
+            hash(Campaign::BrowshLinuxUtils),
+        ),
+        ("xsnow_worm_list_sha256", hash(Campaign::XsnowWorm)),
+        ("xeactor_list_sha256", hash(Campaign::Xeactor)),
+        ("campaigns", Json::List(campaigns)),
+        ("findings", Json::Object(findings)),
+    ]);
+    let bytes = object(members).to_pretty().into_bytes();
     let path = reports_dir.join("latest-summary.json");
     atomic_write(&path, &bytes)?;
     atomic_write(&reports_dir.join(".scan-findings.json"), &bytes)?;
@@ -183,12 +176,11 @@ pub fn write_findings(
 }
 
 pub fn write_state(reports_dir: &Path, state: &ScanState) -> io::Result<()> {
-    let mut values = serde_json::to_value(&state.counters)
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .iter()
-        .map(|(k, v)| (k.clone(), v.as_u64().unwrap_or_default()))
+    let mut values = state
+        .counters
+        .entries()
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
         .collect::<BTreeMap<_, _>>();
     values.insert("compromised".into(), u64::from(state.compromise));
     let text = values

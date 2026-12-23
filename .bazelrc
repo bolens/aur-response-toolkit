@@ -1,0 +1,9 @@
+build --@rules_rust//rust/toolchain/channel=nightly
+build --incompatible_strict_action_env
+build --sandbox_default_allow_network=false
+# One static file, which runs on any Linux. LLD gives it a relocation that glibc
+# gets wrong in a static program, so this takes GNU's linker.
+build --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-feature=+crt-static
+build --@rules_rust//rust/settings:extra_rustc_flag=-Clink-arg=-fuse-ld=bfd
+test --test_output=errors
+try-import %workspace%/user.bazelrc

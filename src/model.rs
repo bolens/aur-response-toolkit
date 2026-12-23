@@ -1,4 +1,3 @@
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -44,7 +43,7 @@ pub enum Campaign {
     Xeactor,
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug)]
 pub struct CampaignProvenance {
     pub source: &'static str,
     pub retrieved: &'static str,
@@ -185,7 +184,7 @@ pub struct RunOptions {
     pub prune_days: u64,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default)]
 pub struct Counters {
     pub atomic_arch_installed: u64,
     pub atomic_arch_high_risk: u64,
@@ -221,6 +220,66 @@ pub struct Counters {
     pub xeactor_installed: u64,
     pub xeactor_high_risk: u64,
     pub xeactor_timeline_hits: u64,
+}
+
+impl Counters {
+    /// Every counter, in the order that reports list them.
+    pub fn entries(&self) -> Vec<(&'static str, u64)> {
+        vec![
+            ("atomic_arch_installed", self.atomic_arch_installed),
+            ("atomic_arch_high_risk", self.atomic_arch_high_risk),
+            ("atomic_arch_timeline_hits", self.atomic_arch_timeline_hits),
+            (
+                "atomic_arch_timeline_repeat_updates",
+                self.atomic_arch_timeline_repeat_updates,
+            ),
+            ("window_aur_pkgs", self.window_aur_pkgs),
+            ("artifact_critical", self.artifact_critical),
+            ("credential_exposed", self.credential_exposed),
+            ("hardening_warn", self.hardening_warn),
+            ("list_added", self.list_added),
+            ("list_removed", self.list_removed),
+            ("insufficient_data", self.insufficient_data),
+            ("runtime_iocs", self.runtime_iocs),
+            ("roots_scanned", self.roots_scanned),
+            ("roots_unreadable", self.roots_unreadable),
+            ("files_skipped_oversize", self.files_skipped_oversize),
+            (
+                "runtime_adapters_unavailable",
+                self.runtime_adapters_unavailable,
+            ),
+            ("chaos_rat_installed", self.chaos_rat_installed),
+            ("chaos_rat_high_risk", self.chaos_rat_high_risk),
+            ("chaos_rat_timeline_hits", self.chaos_rat_timeline_hits),
+            ("shai_hulud_installed", self.shai_hulud_installed),
+            ("shai_hulud_high_risk", self.shai_hulud_high_risk),
+            ("shai_hulud_timeline_hits", self.shai_hulud_timeline_hits),
+            ("openconnect_sso_installed", self.openconnect_sso_installed),
+            ("openconnect_sso_high_risk", self.openconnect_sso_high_risk),
+            (
+                "openconnect_sso_timeline_hits",
+                self.openconnect_sso_timeline_hits,
+            ),
+            (
+                "browsh_linux_utils_installed",
+                self.browsh_linux_utils_installed,
+            ),
+            (
+                "browsh_linux_utils_high_risk",
+                self.browsh_linux_utils_high_risk,
+            ),
+            (
+                "browsh_linux_utils_timeline_hits",
+                self.browsh_linux_utils_timeline_hits,
+            ),
+            ("xsnow_worm_installed", self.xsnow_worm_installed),
+            ("xsnow_worm_high_risk", self.xsnow_worm_high_risk),
+            ("xsnow_worm_timeline_hits", self.xsnow_worm_timeline_hits),
+            ("xeactor_installed", self.xeactor_installed),
+            ("xeactor_high_risk", self.xeactor_high_risk),
+            ("xeactor_timeline_hits", self.xeactor_timeline_hits),
+        ]
+    }
 }
 
 #[derive(Clone, Debug, Default)]

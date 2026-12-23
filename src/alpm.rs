@@ -1,12 +1,12 @@
 use crate::model::Campaign;
-use flate2::read::GzDecoder;
-use regex::Regex;
+use crate::support::gzip::GzipReader;
+use crate::support::process::{self, OutputReader};
+use crate::support::regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Stdio};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Event {
@@ -15,64 +15,17 @@ pub struct Event {
     pub date: String,
 }
 
-struct ChildReader {
-    child: Child,
-    stdout: ChildStdout,
-    program: &'static str,
-    finished: bool,
-}
-
-impl Read for ChildReader {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let read = self.stdout.read(buffer)?;
-        if read == 0 && !self.finished {
-            self.finished = true;
-            let status = self.child.wait()?;
-            if !status.success() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("{} failed with {status}", self.program),
-                ));
-            }
-        }
-        Ok(read)
-    }
-}
-
-impl Drop for ChildReader {
-    fn drop(&mut self) {
-        if !self.finished {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
-    }
-}
-
 fn reader(path: &Path) -> io::Result<Box<dyn Read>> {
     match path.extension().and_then(OsStr::to_str) {
-        Some("gz") => Ok(Box::new(GzDecoder::new(File::open(path)?))),
+        Some("gz") => Ok(Box::new(GzipReader::new(File::open(path)?))),
         Some(ext @ ("xz" | "zst" | "bz2")) => {
             let program = match ext {
                 "xz" => "xz",
                 "zst" => "zstd",
                 _ => "bzip2",
             };
-            let mut child = Command::new(program)
-                .args(["-dc"])
-                .arg(path)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()?;
-            let stdout = child
-                .stdout
-                .take()
-                .ok_or_else(|| io::Error::other(format!("{program} stdout unavailable")))?;
-            Ok(Box::new(ChildReader {
-                child,
-                stdout,
-                program,
-                finished: false,
-            }))
+            let arguments = [OsStr::new("-dc"), path.as_os_str()];
+            Ok(Box::new(OutputReader::spawn(program, &arguments)?))
         }
         _ => Ok(Box::new(File::open(path)?)),
     }
@@ -110,7 +63,7 @@ pub fn events_with_window(
     let custom_window = window_regex
         .map(Regex::new)
         .transpose()
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
     let (start, end, _) = campaign.window();
     let mut result = Vec::new();
     for path in log_paths(dir)? {
@@ -122,7 +75,7 @@ pub fn events_with_window(
             };
             let date = date_re
                 .captures(&line)
-                .map(|c| c[1].to_owned())
+                .and_then(|captures| captures.get(1).map(str::to_owned))
                 .unwrap_or_default();
             let in_window = custom_window
                 .as_ref()
@@ -130,7 +83,7 @@ pub fn events_with_window(
                 .unwrap_or_else(|| date.as_str() >= start && date.as_str() <= end);
             if all_time || in_window {
                 result.push(Event {
-                    package: cap[2].to_owned(),
+                    package: cap.get(2).unwrap_or_default().to_owned(),
                     line,
                     date,
                 });
@@ -144,7 +97,7 @@ pub fn foreign_packages() -> io::Result<BTreeSet<String>> {
     if let Some(path) = std::env::var_os("AUR_TEST_FOREIGN_LIST") {
         return package_lines(&fs::read_to_string(path)?);
     }
-    let output = Command::new("pacman").arg("-Qqm").output()?;
+    let output = process::output("pacman", &["-Qqm"])?;
     if !output.status.success() {
         return Err(io::Error::other("pacman -Qqm failed"));
     }
@@ -210,36 +163,17 @@ pub fn timeline_hits(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
-    use std::thread;
-    use std::time::Duration;
 
     #[test]
     fn parses_install_and_upgrade_without_remove() {
         let re =
             Regex::new(r"\[ALPM\] (installed|upgraded|downgraded|reinstalled) ([^ ]+)").unwrap();
         assert_eq!(
-            re.captures("[x] [ALPM] installed beef (1-1)").unwrap()[2].to_string(),
-            "beef"
+            re.captures("[x] [ALPM] installed beef (1-1)")
+                .unwrap()
+                .get(2),
+            Some("beef")
         );
         assert!(re.captures("[x] [ALPM] removed beef (1-1)").is_none());
-    }
-
-    #[test]
-    fn abandoning_child_reader_does_not_wait_on_a_full_pipe() {
-        let (finished_tx, finished_rx) = mpsc::channel();
-        thread::spawn(move || {
-            let mut child = Command::new("yes").stdout(Stdio::piped()).spawn().unwrap();
-            let stdout = child.stdout.take().unwrap();
-            drop(ChildReader {
-                child,
-                stdout,
-                program: "yes",
-                finished: false,
-            });
-            finished_tx.send(()).unwrap();
-        });
-
-        assert!(finished_rx.recv_timeout(Duration::from_secs(2)).is_ok());
     }
 }

@@ -1,0 +1,8 @@
+"""AUR Response Toolkit, compiled by Rattle. See CONTRIBUTING.md for how to say where Rattle's checkout is."""
+
+module(name = "aur_response_toolkit")
+
+bazel_dep(name = "rattle")
+
+# Rattle links libc with these rules, which read their settings only here.
+bazel_dep(name = "rules_rust", version = "0.74.0")

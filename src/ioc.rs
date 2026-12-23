@@ -1,11 +1,11 @@
 use crate::inspection::{self, Bounded};
-use regex::Regex;
-use sha2::{Digest, Sha256};
+use crate::support::process;
+use crate::support::regex::Regex;
+use crate::support::sha256::Sha256;
+use crate::support::walk::Walk;
 use std::collections::BTreeSet;
 use std::env;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use walkdir::WalkDir;
 
 pub const IOC_REGISTRY_VERSION: &str = "2026-08-24.1";
 pub const MALWARE_HASHES: &[&str] = &[
@@ -60,9 +60,7 @@ fn command_output(program: &str, args: &[&str]) -> Option<String> {
     if env::var_os("AUR_TEST_DISABLE_RUNTIME_ADAPTERS").is_some() {
         return None;
     }
-    Command::new(program)
-        .args(args)
-        .output()
+    process::output(program, args)
         .ok()
         .filter(|output| output.status.success())
         .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
@@ -138,11 +136,7 @@ pub fn runtime_iocs(home: &Path) -> ScanResult {
             continue;
         }
         result.roots_scanned += 1;
-        for item in WalkDir::new(root)
-            .max_depth(3)
-            .follow_links(false)
-            .into_iter()
-        {
+        for item in Walk::new(root, 3) {
             let entry = match item {
                 Ok(entry) => entry,
                 Err(_) => {
@@ -183,7 +177,7 @@ pub fn persistence_iocs(home: &Path) -> ScanResult {
             continue;
         }
         result.roots_scanned += 1;
-        for item in WalkDir::new(root).max_depth(2).into_iter() {
+        for item in Walk::new(root, 2) {
             let entry = match item {
                 Ok(entry) => entry,
                 Err(_) => {
@@ -221,7 +215,7 @@ pub fn persistence_iocs(home: &Path) -> ScanResult {
     let autostart = home.join(".config/autostart");
     if autostart.exists() {
         result.roots_scanned += 1;
-        for item in WalkDir::new(autostart).max_depth(2) {
+        for item in Walk::new(autostart, 2) {
             let entry = match item {
                 Ok(entry) => entry,
                 Err(_) => {
@@ -271,12 +265,12 @@ pub fn ebpf_iocs() -> BTreeSet<String> {
 
 pub fn registry_sha256() -> String {
     let mut digest = Sha256::new();
-    digest.update(IOC_REGISTRY_VERSION);
+    digest.update(IOC_REGISTRY_VERSION.as_bytes());
     for value in MALWARE_HASHES.iter().chain(IOC_PROVENANCE) {
-        digest.update([0]);
-        digest.update(value);
+        digest.update(&[0]);
+        digest.update(value.as_bytes());
     }
-    format!("{:x}", digest.finalize())
+    digest.finish()
 }
 
 pub fn cache_iocs(home: &Path, quick: bool) -> ScanResult {
@@ -296,11 +290,7 @@ pub fn cache_iocs(home: &Path, quick: bool) -> ScanResult {
             continue;
         }
         result.roots_scanned += 1;
-        for item in WalkDir::new(root)
-            .max_depth(if quick { 4 } else { 8 })
-            .follow_links(false)
-            .into_iter()
-        {
+        for item in Walk::new(root, if quick { 4 } else { 8 }) {
             let entry = match item {
                 Ok(entry) => entry,
                 Err(_) => {
@@ -328,7 +318,8 @@ pub fn cache_iocs(home: &Path, quick: bool) -> ScanResult {
     result
 }
 
-#[cfg(test)]
+// These need `tempfile`, which Rattle can't compile.
+#[cfg(all(test, not(feature = "rattle")))]
 mod tests {
     use super::*;
 
