@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stands in for the host's ps, so that tests never see real processes.
+exit 0

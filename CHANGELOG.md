@@ -21,6 +21,12 @@ All notable changes to **aur-response-toolkit** are documented here.
 - Reject prune-day values that overflow before changing report files.
 - Preserve private file permissions when replacing history or state, and create
   new atomic-output files with owner-only read/write permissions on Unix.
+- Remove every runtime crate dependency in favor of tested in-house modules. The
+  minimum Rust version is now 1.87.
+- Stamp a run's report name, start time, and summary with one clock reading. The
+  report's start time used to be the time it finished.
+- Keep an earlier shell-history backup when a second scrub runs within the same
+  second.
 
 ## 2.2.0
 

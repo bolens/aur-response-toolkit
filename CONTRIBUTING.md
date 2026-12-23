@@ -80,9 +80,17 @@ administrator merge.
 - `src/ioc.rs` owns runtime, persistence, and cache IOC adapters.
 - `src/engine.rs` owns scans, audit, recovery, and exit policy.
 - `src/report.rs` owns stable JSON/report output.
+- `src/support/` owns what third-party crates used to provide: regular
+  expressions, JSON, TOML, SHA-256, gzip, directory walks, local time, and child
+  processes. The program has no runtime dependencies. `tests-rust/support.rs`
+  compares each module with the crate it replaced, which stays a development
+  dependency. Unsupported regular expression syntax is an error.
 
 Keep external commands behind narrow adapters and use environment-injected
-fixtures in tests. Destructive recovery behavior requires an explicit apply or
+fixtures in tests. Tests must not depend on elapsed time, thread scheduling, or
+the host: CLI tests start from a cleared environment, `AUR_TEST_NOW` fixes the
+clock, and `tests/fixtures/bin` stands in for commands that list processes. Count
+work or inspect state instead of racing a deadline. Destructive recovery behavior requires an explicit apply or
 force flag. Add dry-run coverage for every destructive recovery path.
 
 ## Adding a campaign

@@ -2,7 +2,7 @@
 name = "aur-response-toolkit"
 version = "2.2.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.87"
 license = "MIT"
 description = "Detect, triage, and recover from AUR supply-chain incidents"
 
@@ -15,6 +15,9 @@ name = "aur-response"
 path = "src/main.rs"
 
 [dependencies]
+
+[dev-dependencies]
+# The tests compare src/support with the crates that it replaced.
 chrono = { version = "0.4.38", default-features = false, features = ["clock"] }
 flate2 = "1.0.27"
 regex = "1.10.6"
@@ -23,8 +26,6 @@ serde_json = "1.0.107"
 sha2 = "0.10.8"
 toml = "0.8.2"
 walkdir = "2.4.0"
-
-[dev-dependencies]
 tempfile = "3.8.1"
 
 [[test]]
@@ -34,6 +35,10 @@ path = "tests-rust/config.rs"
 [[test]]
 name = "contracts"
 path = "tests-rust/contracts.rs"
+
+[[test]]
+name = "support"
+path = "tests-rust/support.rs"
 
 [[test]]
 name = "native_cli"

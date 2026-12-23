@@ -1,11 +1,11 @@
 use crate::inspection::{self, Bounded};
 use crate::ioc;
 use crate::model::Campaign;
-use serde::Deserialize;
+use crate::support::toml::{self, Toml};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 pub struct Manifest {
     pub version: String,
     pub ioc_registry_sha256: String,
@@ -19,7 +19,30 @@ pub fn load(path: &Path) -> Result<Manifest, String> {
         Bounded::Value(input) => input,
         Bounded::Oversize => return Err(format!("{} exceeds inspection limit", path.display())),
     };
-    toml::from_str(&input).map_err(|error| format!("{}: {error}", path.display()))
+    parse(&input).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn parse(input: &str) -> Result<Manifest, String> {
+    let document = toml::parse(input)?;
+    let required = |key: &str| {
+        document
+            .text(key)?
+            .ok_or_else(|| format!("missing field `{key}`"))
+    };
+    let Some(Toml::Table(entries)) = document.values.get("lists") else {
+        return Err("missing table `lists`".into());
+    };
+    let mut lists = BTreeMap::new();
+    for name in entries.values.keys() {
+        if let Some(hash) = entries.text(name)? {
+            lists.insert(name.clone(), hash);
+        }
+    }
+    Ok(Manifest {
+        version: required("version")?,
+        ioc_registry_sha256: required("ioc_registry_sha256")?,
+        lists,
+    })
 }
 
 pub fn validate_registry(manifest: &Manifest) -> Result<(), String> {

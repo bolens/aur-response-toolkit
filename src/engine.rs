@@ -7,18 +7,20 @@ use crate::ioc;
 use crate::lists;
 use crate::model::{Campaign, FailOn, ScanState};
 use crate::report;
+use crate::support::clock::{self, LocalTime};
+use crate::support::json;
+use crate::support::process::{self, Status};
+use crate::support::regex::Regex;
+use crate::support::sha256;
+use crate::support::walk::Walk;
 use crate::{EXIT_CLEAN, EXIT_COMPROMISE, EXIT_INSUFFICIENT, EXIT_WARN};
-use chrono::Local;
-use regex::Regex;
-use sha2::Digest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
+use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use walkdir::WalkDir;
 
 const HOOK_PATTERN: &str = r"atomic-lockfile|js-digest|lockfile-js|nextfile-js|crypto-javascript|linux-utils|bun install js-digest|npm install atomic-lockfile|npm install lockfile-js|npm install nextfile-js|npm install crypto-javascript|npm install linux-utils|sudo\s+(?:\./)?validator";
 const HEURISTIC_PATTERN: &str = r"atomic-lockfile|js-digest|lockfile-js|nextfile-js|crypto-javascript|linux-utils|/var/lib/deps|bun (pm )?install|npm (ci|install).*(--ignore-scripts=false|--foreground-scripts)|cd\s+/tmp.*(?:npm|bun)|sudo\s+(?:\./)?validator|node -e |eval \(|base64 -d|openssl enc|curl .*\| (bash|sh)|wget .*\| (bash|sh)|atob\(|Buffer\.from\(.*base64";
@@ -167,6 +169,7 @@ pub struct Engine {
     pub config: Config,
     pub paths: Paths,
     pub state: ScanState,
+    now: LocalTime,
     local_mode: bool,
     used_list_paths: BTreeMap<&'static str, PathBuf>,
 }
@@ -229,6 +232,7 @@ impl Engine {
             config,
             paths,
             state,
+            now: LocalTime::now(),
             local_mode: true,
             used_list_paths: BTreeMap::new(),
         }
@@ -361,16 +365,17 @@ impl Engine {
         };
         let mut merged = BTreeSet::new();
         for (url, parser) in sources.into_iter().filter(|(url, _)| !url.is_empty()) {
-            let output = Command::new("curl")
-                .args([
+            let output = process::output(
+                "curl",
+                &[
                     "-fsSL",
                     "--max-time",
                     "20",
                     "--max-filesize",
                     "1048576",
                     &url,
-                ])
-                .output();
+                ],
+            );
             let Ok(output) = output else {
                 continue;
             };
@@ -588,16 +593,8 @@ impl Engine {
         let fields = row.split('|').collect::<Vec<_>>();
         if let Some(epoch) = fields.get(3).and_then(|value| value.parse::<i64>().ok()) {
             let (start, end, _) = campaign.window();
-            let start = chrono::NaiveDate::parse_from_str(start, "%Y-%m-%d")
-                .ok()?
-                .and_hms_opt(0, 0, 0)?
-                .and_utc()
-                .timestamp();
-            let end = chrono::NaiveDate::parse_from_str(end, "%Y-%m-%d")
-                .ok()?
-                .and_hms_opt(23, 59, 59)?
-                .and_utc()
-                .timestamp();
+            let start = clock::day_start(start)?;
+            let end = clock::day_end(end)?;
             return Some(epoch >= start && epoch <= end);
         }
         let date = *fields.get(1)?;
@@ -636,18 +633,8 @@ impl Engine {
         let epochs = alpm::package_install_epochs(&self.paths.pacman_local).unwrap_or_default();
         let (start, end, default_label) = campaign.window();
         let label = self.window_label(campaign, default_label);
-        let start = chrono::NaiveDate::parse_from_str(start, "%Y-%m-%d")
-            .unwrap()
-            .and_hms_opt(0, 0, 0)
-            .unwrap()
-            .and_utc()
-            .timestamp();
-        let end = chrono::NaiveDate::parse_from_str(end, "%Y-%m-%d")
-            .unwrap()
-            .and_hms_opt(23, 59, 59)
-            .unwrap()
-            .and_utc()
-            .timestamp();
+        let start = clock::day_start(start).unwrap();
+        let end = clock::day_end(end).unwrap();
         for pkg in installed.intersection(&list) {
             let high = all_time
                 || self.mock_package_window(pkg, campaign).unwrap_or(false)
@@ -860,17 +847,11 @@ impl Engine {
                 continue;
             }
             self.state.counters.roots_scanned += 1;
-            for item in WalkDir::new(root)
-                .follow_links(false)
-                .max_depth(if quick { 6 } else { 12 })
-                .sort_by_file_name()
-                .into_iter()
-            {
+            for item in Walk::new(root, if quick { 6 } else { 12 }) {
                 let entry = match item {
                     Ok(entry) => entry,
                     Err(error) => {
-                        let path = error.path().unwrap_or_else(|| Path::new("<unknown>"));
-                        self.unreadable_path(quiet, path, &error);
+                        self.unreadable_path(quiet, error.path(), &error);
                         continue;
                     }
                 };
@@ -915,7 +896,7 @@ impl Engine {
                         continue;
                     }
                 };
-                let hash = format!("{:x}", sha2::Sha256::digest(&bytes));
+                let hash = sha256::hex_digest(&bytes);
                 let text_hit =
                     std::str::from_utf8(&bytes).is_ok_and(|v| known_hook_evidence(v, &hook));
                 let embedded_elf = (path_text.contains("linux-utils")
@@ -940,15 +921,11 @@ impl Engine {
         }
         if self.paths.pacman_local.is_dir() {
             self.state.counters.roots_scanned += 1;
-            for item in WalkDir::new(&self.paths.pacman_local)
-                .max_depth(3)
-                .sort_by_file_name()
-            {
+            for item in Walk::new(&self.paths.pacman_local, 3) {
                 let entry = match item {
                     Ok(entry) => entry,
                     Err(error) => {
-                        let path = error.path().unwrap_or_else(|| Path::new("<unknown>"));
-                        self.unreadable_path(quiet, path, &error);
+                        self.unreadable_path(quiet, error.path(), &error);
                         continue;
                     }
                 };
@@ -1051,17 +1028,11 @@ impl Engine {
                 continue;
             }
             self.state.counters.roots_scanned += 1;
-            for item in WalkDir::new(root)
-                .follow_links(false)
-                .max_depth(if quick { 5 } else { 10 })
-                .sort_by_file_name()
-                .into_iter()
-            {
+            for item in Walk::new(root, if quick { 5 } else { 10 }) {
                 let entry = match item {
                     Ok(entry) => entry,
                     Err(error) => {
-                        let path = error.path().unwrap_or_else(|| Path::new("<unknown>"));
-                        self.unreadable_path(quiet, path, &error);
+                        self.unreadable_path(quiet, error.path(), &error);
                         continue;
                     }
                 };
@@ -1274,12 +1245,7 @@ impl Engine {
             ),
         ];
         let mut found = 0;
-        for entry in WalkDir::new(home.join(".ssh"))
-            .max_depth(1)
-            .sort_by_file_name()
-            .into_iter()
-            .filter_map(Result::ok)
-        {
+        for entry in Walk::new(home.join(".ssh"), 1).filter_map(Result::ok) {
             let name = entry.file_name().to_string_lossy();
             if entry.file_type().is_file()
                 && (name.starts_with("id_") || name.contains('@'))
@@ -1320,13 +1286,7 @@ impl Engine {
             .dev_root
             .clone()
             .unwrap_or_else(|| home.join("dev"));
-        for entry in WalkDir::new(dev_root)
-            .max_depth(5)
-            .follow_links(false)
-            .sort_by_file_name()
-            .into_iter()
-            .filter_map(Result::ok)
-        {
+        for entry in Walk::new(dev_root, 5).filter_map(Result::ok) {
             if !entry.file_type().is_file() {
                 continue;
             }
@@ -1458,11 +1418,11 @@ impl Engine {
                 return EXIT_CLEAN;
             }
         }
-        let status = Command::new("sudo")
-            .arg("pacman")
-            .arg("-Rns")
-            .args(&packages)
-            .status();
+        let mut arguments = vec![OsStr::new("pacman"), OsStr::new("-Rns")];
+        for package in &packages {
+            arguments.push(OsStr::new(package));
+        }
+        let status = process::status(OsStr::new("sudo"), &arguments);
         match status {
             Ok(v) => v.code().unwrap_or(EXIT_INSUFFICIENT),
             Err(e) => {
@@ -1511,8 +1471,14 @@ impl Engine {
             if removed == 0 {
                 continue;
             }
-            let stamp = Local::now().format("%Y%m%d-%H%M%S");
-            let backup = PathBuf::from(format!("{}.bak.{stamp}", path.display()));
+            let stamp = self.now.stamp();
+            let mut backup = PathBuf::from(format!("{}.bak.{stamp}", path.display()));
+            let mut copies = 0;
+            // An earlier backup may hold lines that this file no longer has.
+            while fs::symlink_metadata(&backup).is_ok() {
+                copies += 1;
+                backup = PathBuf::from(format!("{}.bak.{stamp}-{copies}", path.display()));
+            }
             if dry {
                 println!(
                     "    [--dry-run] Would backup to {} and remove {removed} lines",
@@ -1547,10 +1513,7 @@ impl Engine {
         };
         let mut ssh = stored("audit_ssh_keys");
         if ssh.is_empty() {
-            ssh = WalkDir::new(home.join(".ssh"))
-                .max_depth(1)
-                .sort_by_file_name()
-                .into_iter()
+            ssh = Walk::new(home.join(".ssh"), 1)
                 .filter_map(Result::ok)
                 .filter(|entry| {
                     let name = entry.file_name().to_string_lossy();
@@ -1577,9 +1540,10 @@ impl Engine {
         let docker = home.join(".docker/config.json");
         if let Ok(input) = fs::read_to_string(&docker) {
             self.state.log(quiet, "## Docker registries");
-            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&input) {
-                if let Some(auths) = json.get("auths").and_then(|value| value.as_object()) {
-                    for registry in auths.keys() {
+            if let Ok(config) = json::parse(&input) {
+                if let Some(auths) = config.get("auths").and_then(|value| value.members()) {
+                    let registries: BTreeSet<_> = auths.iter().map(|(name, _)| name).collect();
+                    for registry in registries {
                         self.state.log(quiet, format!("  docker logout {registry}"));
                     }
                 }
@@ -1605,7 +1569,10 @@ impl Engine {
         let Ok(binary) = env::current_exe() else {
             return;
         };
-        let run = |args: &[&str]| Command::new(&binary).args(args).status();
+        let run = |args: &[&str]| -> io::Result<Status> {
+            let arguments: Vec<&OsStr> = args.iter().map(|word| OsStr::new(*word)).collect();
+            process::status(binary.as_os_str(), &arguments)
+        };
         let _ = run(&["recovery", "remove-packages", "--local", "--dry-run"]);
         print!("Run package removal now? [y/N] ");
         let _ = io::stdout().flush();
@@ -1693,10 +1660,11 @@ impl Engine {
             self.state = ScanState::default();
         }
         if o.report {
-            self.state.report_file = Some(self.paths.reports.join(format!(
-                "full-scan-{}.log",
-                Local::now().format("%Y%m%d-%H%M%S")
-            )));
+            self.state.report_file = Some(
+                self.paths
+                    .reports
+                    .join(format!("full-scan-{}.log", self.now.stamp())),
+            );
         }
         match &parsed.kind {
             CommandKind::Full => {
@@ -1801,7 +1769,7 @@ impl Engine {
                 let mut contents = format!(
                     "=== AUR malware response report ===\nToolkit version: {}\nStarted: {}\n\n",
                     crate::VERSION,
-                    Local::now().format("%Y-%m-%d %H:%M:%S")
+                    self.now.readable()
                 );
                 contents.push_str(&self.state.log.join("\n"));
                 contents.push('\n');
@@ -1831,6 +1799,7 @@ impl Engine {
                     (Campaign::Xeactor, xeactor.as_path()),
                 ],
                 manifest.as_ref(),
+                &self.now,
             )?;
             if o.json {
                 let json = fs::read_to_string(path)?;
@@ -1846,8 +1815,10 @@ impl Engine {
             return EXIT_INSUFFICIENT;
         }
         if o.prune_days > 0 {
-            let cutoff = std::time::SystemTime::now()
-                .checked_sub(std::time::Duration::from_secs(o.prune_days * 86_400));
+            let cutoff = u64::try_from(self.now.seconds())
+                .ok()
+                .and_then(|now| now.checked_sub(o.prune_days * 86_400))
+                .map(|seconds| std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds));
             if let (Some(cutoff), Ok(entries)) = (cutoff, fs::read_dir(&self.paths.reports)) {
                 for entry in entries.flatten() {
                     let path = entry.path();

@@ -1,4 +1,4 @@
-use regex::Regex;
+use crate::support::regex::Regex;
 use std::collections::BTreeSet;
 
 fn valid_package(value: &str) -> bool {

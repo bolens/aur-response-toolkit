@@ -1,4 +1,3 @@
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -9,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::model::Campaign;
+use crate::support::toml::{self, Table};
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(default)]
+#[derive(Clone, Debug, Default)]
 pub struct Config {
     pub dev_root: Option<PathBuf>,
     pub deps_search_paths: Vec<PathBuf>,
@@ -57,7 +56,234 @@ pub struct Config {
     pub reports_dir: Option<PathBuf>,
 }
 
+fn paths(texts: Vec<String>) -> Vec<PathBuf> {
+    texts.into_iter().map(PathBuf::from).collect()
+}
+
+fn path_text(path: &Path) -> Result<String, String> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{} is not valid UTF-8", path.display()))
+}
+
+fn path_texts(paths: &[PathBuf]) -> Result<Vec<String>, String> {
+    paths.iter().map(|path| path_text(path)).collect()
+}
+
+fn put_text(output: &mut String, key: &str, value: &Option<String>) {
+    if let Some(value) = value {
+        output.push_str(&format!("{key} = {}\n", toml::quote(value)));
+    }
+}
+
+fn put_path(output: &mut String, key: &str, value: &Option<PathBuf>) -> Result<(), String> {
+    if let Some(value) = value {
+        put_text(output, key, &Some(path_text(value)?));
+    }
+    Ok(())
+}
+
+fn put_plain<T: std::fmt::Display>(output: &mut String, key: &str, value: &Option<T>) {
+    if let Some(value) = value {
+        output.push_str(&format!("{key} = {value}\n"));
+    }
+}
+
+fn put_list(output: &mut String, key: &str, values: &[String]) {
+    let quoted: Vec<String> = values.iter().map(|value| toml::quote(value)).collect();
+    output.push_str(&format!("{key} = [{}]\n", quoted.join(", ")));
+}
+
 impl Config {
+    fn from_toml(input: &str) -> Result<Self, String> {
+        let table: Table = toml::parse(input)?;
+        Ok(Self {
+            dev_root: table.text("dev_root")?.map(PathBuf::from),
+            deps_search_paths: paths(table.texts("deps_search_paths")?),
+            helper_cache_roots: paths(table.texts("helper_cache_roots")?),
+            makepkg_build_dirs: paths(table.texts("makepkg_build_dirs")?),
+            pamac_build_globs: table.texts("pamac_build_globs")?,
+            pacman_log_dir: table.text("pacman_log_dir")?.map(PathBuf::from),
+            pacman_local_dir: table.text("pacman_local_dir")?.map(PathBuf::from),
+            history_helpers: table.text("history_helpers")?,
+            atomic_arch_list_file: table.text("atomic_arch_list_file")?.map(PathBuf::from),
+            list_max_age_days: table.unsigned("list_max_age_days")?,
+            list_url_arch: table.text("list_url_arch")?,
+            list_url_cscs: table.text("list_url_cscs")?,
+            list_url_extra: table.text("list_url_extra")?,
+            similar_heuristics_pattern: table.text("similar_heuristics_pattern")?,
+            similar_heuristics_noise_pattern: table.text("similar_heuristics_noise_pattern")?,
+            enable_chaos_rat: table.boolean("enable_chaos_rat")?,
+            chaos_rat_url_arch: table.text("chaos_rat_url_arch")?,
+            chaos_rat_url_community: table.text("chaos_rat_url_community")?,
+            chaos_rat_url_extra: table.text("chaos_rat_url_extra")?,
+            chaos_rat_list_file: table.text("chaos_rat_list_file")?.map(PathBuf::from),
+            enable_shai_hulud: table.boolean("enable_shai_hulud")?,
+            shai_hulud_list_file: table.text("shai_hulud_list_file")?.map(PathBuf::from),
+            shai_hulud_url: table.text("shai_hulud_url")?,
+            shai_hulud_window_log_re: table.text("shai_hulud_window_log_re")?,
+            shai_hulud_window_install_days_re: table.text("shai_hulud_window_install_days_re")?,
+            shai_hulud_window_install_month: table.text("shai_hulud_window_install_month")?,
+            shai_hulud_window_label: table.text("shai_hulud_window_label")?,
+            enable_openconnect_sso: table.boolean("enable_openconnect_sso")?,
+            openconnect_sso_list_file: table.text("openconnect_sso_list_file")?.map(PathBuf::from),
+            openconnect_sso_url: table.text("openconnect_sso_url")?,
+            enable_browsh_linux_utils: table.boolean("enable_browsh_linux_utils")?,
+            browsh_linux_utils_list_file: table
+                .text("browsh_linux_utils_list_file")?
+                .map(PathBuf::from),
+            browsh_linux_utils_url: table.text("browsh_linux_utils_url")?,
+            enable_xsnow_worm: table.boolean("enable_xsnow_worm")?,
+            xsnow_worm_list_file: table.text("xsnow_worm_list_file")?.map(PathBuf::from),
+            xsnow_worm_url: table.text("xsnow_worm_url")?,
+            enable_xeactor: table.boolean("enable_xeactor")?,
+            xeactor_list_file: table.text("xeactor_list_file")?.map(PathBuf::from),
+            xeactor_url: table.text("xeactor_url")?,
+            xeactor_window_log_re: table.text("xeactor_window_log_re")?,
+            xeactor_window_label: table.text("xeactor_window_label")?,
+            reports_dir: table.text("reports_dir")?.map(PathBuf::from),
+        })
+    }
+
+    fn to_toml(&self) -> Result<String, String> {
+        let mut output = String::new();
+        put_path(&mut output, "dev_root", &self.dev_root)?;
+        put_list(
+            &mut output,
+            "deps_search_paths",
+            &path_texts(&self.deps_search_paths)?,
+        );
+        put_list(
+            &mut output,
+            "helper_cache_roots",
+            &path_texts(&self.helper_cache_roots)?,
+        );
+        put_list(
+            &mut output,
+            "makepkg_build_dirs",
+            &path_texts(&self.makepkg_build_dirs)?,
+        );
+        put_list(&mut output, "pamac_build_globs", &self.pamac_build_globs);
+        put_path(&mut output, "pacman_log_dir", &self.pacman_log_dir)?;
+        put_path(&mut output, "pacman_local_dir", &self.pacman_local_dir)?;
+        put_text(&mut output, "history_helpers", &self.history_helpers);
+        put_path(
+            &mut output,
+            "atomic_arch_list_file",
+            &self.atomic_arch_list_file,
+        )?;
+        put_plain(&mut output, "list_max_age_days", &self.list_max_age_days);
+        put_text(&mut output, "list_url_arch", &self.list_url_arch);
+        put_text(&mut output, "list_url_cscs", &self.list_url_cscs);
+        put_text(&mut output, "list_url_extra", &self.list_url_extra);
+        put_text(
+            &mut output,
+            "similar_heuristics_pattern",
+            &self.similar_heuristics_pattern,
+        );
+        put_text(
+            &mut output,
+            "similar_heuristics_noise_pattern",
+            &self.similar_heuristics_noise_pattern,
+        );
+        put_plain(&mut output, "enable_chaos_rat", &self.enable_chaos_rat);
+        put_text(&mut output, "chaos_rat_url_arch", &self.chaos_rat_url_arch);
+        put_text(
+            &mut output,
+            "chaos_rat_url_community",
+            &self.chaos_rat_url_community,
+        );
+        put_text(
+            &mut output,
+            "chaos_rat_url_extra",
+            &self.chaos_rat_url_extra,
+        );
+        put_path(
+            &mut output,
+            "chaos_rat_list_file",
+            &self.chaos_rat_list_file,
+        )?;
+        put_plain(&mut output, "enable_shai_hulud", &self.enable_shai_hulud);
+        put_path(
+            &mut output,
+            "shai_hulud_list_file",
+            &self.shai_hulud_list_file,
+        )?;
+        put_text(&mut output, "shai_hulud_url", &self.shai_hulud_url);
+        put_text(
+            &mut output,
+            "shai_hulud_window_log_re",
+            &self.shai_hulud_window_log_re,
+        );
+        put_text(
+            &mut output,
+            "shai_hulud_window_install_days_re",
+            &self.shai_hulud_window_install_days_re,
+        );
+        put_text(
+            &mut output,
+            "shai_hulud_window_install_month",
+            &self.shai_hulud_window_install_month,
+        );
+        put_text(
+            &mut output,
+            "shai_hulud_window_label",
+            &self.shai_hulud_window_label,
+        );
+        put_plain(
+            &mut output,
+            "enable_openconnect_sso",
+            &self.enable_openconnect_sso,
+        );
+        put_path(
+            &mut output,
+            "openconnect_sso_list_file",
+            &self.openconnect_sso_list_file,
+        )?;
+        put_text(
+            &mut output,
+            "openconnect_sso_url",
+            &self.openconnect_sso_url,
+        );
+        put_plain(
+            &mut output,
+            "enable_browsh_linux_utils",
+            &self.enable_browsh_linux_utils,
+        );
+        put_path(
+            &mut output,
+            "browsh_linux_utils_list_file",
+            &self.browsh_linux_utils_list_file,
+        )?;
+        put_text(
+            &mut output,
+            "browsh_linux_utils_url",
+            &self.browsh_linux_utils_url,
+        );
+        put_plain(&mut output, "enable_xsnow_worm", &self.enable_xsnow_worm);
+        put_path(
+            &mut output,
+            "xsnow_worm_list_file",
+            &self.xsnow_worm_list_file,
+        )?;
+        put_text(&mut output, "xsnow_worm_url", &self.xsnow_worm_url);
+        put_plain(&mut output, "enable_xeactor", &self.enable_xeactor);
+        put_path(&mut output, "xeactor_list_file", &self.xeactor_list_file)?;
+        put_text(&mut output, "xeactor_url", &self.xeactor_url);
+        put_text(
+            &mut output,
+            "xeactor_window_log_re",
+            &self.xeactor_window_log_re,
+        );
+        put_text(
+            &mut output,
+            "xeactor_window_label",
+            &self.xeactor_window_label,
+        );
+        put_path(&mut output, "reports_dir", &self.reports_dir)?;
+        Ok(output)
+    }
+
     pub fn campaign_enabled(&self, campaign: Campaign) -> bool {
         match campaign {
             Campaign::AtomicArch => true,
@@ -347,7 +573,7 @@ pub fn load_from_dir(dir: &Path) -> Result<LoadedConfig, String> {
         let input =
             fs::read_to_string(&toml_path).map_err(|e| format!("{}: {e}", toml_path.display()))?;
         let mut config =
-            toml::from_str(&input).map_err(|e| format!("{}: {e}", toml_path.display()))?;
+            Config::from_toml(&input).map_err(|e| format!("{}: {e}", toml_path.display()))?;
         apply_environment(&mut config);
         return Ok(LoadedConfig { config });
     }
@@ -362,7 +588,7 @@ pub fn migrate(source: &Path, destination: &Path) -> Result<Vec<String>, String>
     if !warnings.is_empty() {
         return Err(warnings.join("\n"));
     }
-    let encoded = toml::to_string_pretty(&legacy_config(&values)).map_err(|e| e.to_string())?;
+    let encoded = legacy_config(&values).to_toml()?;
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
