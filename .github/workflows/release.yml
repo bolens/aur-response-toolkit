@@ -88,7 +88,7 @@ jobs:
 
       - name: Build native release
         run: |
-          docker run --rm -v "$PWD:/src" -w /src ghcr.io/bolens/rattle:3237c14 \
+          docker run --rm -v "$PWD:/src" -w /src ghcr.io/bolens/rattle:3237c14@sha256:7dfda7435d61083ca895018c8a21685ab54c99a08704e9b53c2c9b13ea2df599 \
             sh -c 'bazel test --override_module=rattle="$RATTLE" //:response //:aur_response_test \
               && install -D -m755 bazel-bin/response target/release/aur-response'
 
